@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kirill Server Live Monitor</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #0f172a;
+            color: #f8fafc;
+            display: flex;
+            justify-content: center;
+            padding: 1.5rem 1rem;
+            margin: 0;
+        }
+        .container {
+            background: #1e293b;
+            padding: 1.8rem;
+            border-radius: 14px;
+            width: 100%;
+            max-width: 600px;
+            border: 1px solid #334155;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+        }
+        h1 { color: #38bdf8; margin: 0; font-size: 1.35rem; }
+        .live-badge {
+            background: rgba(16, 185, 129, 0.15);
+            color: #34d399;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 0.8rem;
+            font-weight: bold;
+            border: 1px solid #059669;
+        }
+        .charts-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            margin-bottom: 12px;
+        }
+        .chart-card {
+            background: #0f172a;
+            padding: 12px;
+            border-radius: 10px;
+            border: 1px solid #334155;
+        }
+        .chart-header {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.85rem;
+            margin-bottom: 8px;
+            color: #94a3b8;
+        }
+        .cpu-val { color: #38bdf8; font-weight: bold; }
+        .ram-val { color: #34d399; font-weight: bold; }
+        canvas {
+            width: 100%;
+            height: 90px;
+            display: block;
+            border-radius: 6px;
+            background: #090d16;
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+            margin-bottom: 1.2rem;
+        }
+        .stat-box {
+            background: #0f172a;
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid #334155;
+        }
+        .stat-label { font-size: 0.72rem; color: #94a3b8; }
+        .stat-val { font-size: 0.9rem; font-weight: bold; margin-top: 4px; color: #e2e8f0; }
+        .form-row { display: flex; gap: 8px; }
+        input {
+            flex: 1;
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid #475569;
+            background: #0f172a;
+            color: white;
+        }
+        button {
+            background: #0284c7;
+            color: white;
+            border: none;
+            padding: 10px 16px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        button:hover { background: #0369a1; }
+        ul { list-style: none; padding: 0; margin-top: 1rem; margin-bottom: 0; }
+        li {
+            background: #0f172a;
+            padding: 8px 12px;
+            border-radius: 6px;
+            margin-bottom: 6px;
+            font-size: 0.88rem;
+            border-left: 3px solid #38bdf8;
+        }
+        .time { color: #64748b; font-size: 0.78rem; margin-right: 8px; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <h1>Мониторинг KirillServer</h1>
+        <span class="live-badge">● LIVE (2s)</span>
+    </div>
+
+    <div class="charts-grid">
+        <div class="chart-card">
+            <div class="chart-header">
+                <span>Нагрузка CPU</span>
+                <span class="cpu-val" id="cpuText">0%</span>
+            </div>
+            <canvas id="cpuChart" width="250" height="90"></canvas>
+        </div>
+        <div class="chart-card">
+            <div class="chart-header">
+                <span>Память RAM</span>
+                <span class="ram-val" id="ramText">0%</span>
+            </div>
+            <canvas id="ramChart" width="250" height="90"></canvas>
+        </div>
+    </div>
+    
+    <div class="grid">
+        <div class="stat-box">
+            <div class="stat-label">Использовано RAM</div>
+            <div class="stat-val" id="mem">...</div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-label">Диск (/)</div>
+            <div class="stat-val" id="disk">...</div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-label">PID / Аптайм</div>
+            <div class="stat-val" id="pid">...</div>
+        </div>
+    </div>
+
+    <div class="form-row">
+        <input type="text" id="noteInput" placeholder="Отправить сообщение в лог сервера...">
+        <button onclick="sendNote()">Отправить</button>
+    </div>
+
+    <ul id="notesList"></ul>
+</div>
+
+<script>
+    const MAX_POINTS = 30;
+    const cpuHistory = Array(MAX_POINTS).fill(0);
+    const ramHistory = Array(MAX_POINTS).fill(0);
+
+    function drawGraph(canvasId, data, strokeColor, fillColor) {
+        const canvas = document.getElementById(canvasId);
+        const ctx = canvas.getContext('2d');
+        const w = canvas.width;
+        const h = canvas.height;
+
+        ctx.clearRect(0, 0, w, h);
+
+        // Сетка фона (горизонтальные линии 25%, 50%, 75%)
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1;
+        for (let i = 1; i <= 3; i++) {
+            const y = (h / 4) * i;
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(w, y);
+            ctx.stroke();
+        }
+
+        // Линия графика
+        const step = w / (MAX_POINTS - 1);
+        ctx.beginPath();
+        data.forEach((val, idx) => {
+            const x = idx * step;
+            const y = h - (val / 100) * (h - 6) - 3;
+            if (idx === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        });
+
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Заливка под графиком
+        ctx.lineTo(w, h);
+        ctx.lineTo(0, h);
+        ctx.closePath();
+        ctx.fillStyle = fillColor;
+        ctx.fill();
+    }
+
+    function renderNotes(notes) {
+        const list = document.getElementById('notesList');
+        list.innerHTML = notes.map(n => 
+            `<li><span class="time">[${n.time}]</span>${n.text}</li>`
+        ).join('');
+    }
+
+    async function updateDashboard() {
+        try {
+            const res = await fetch('/api/stats');
+            const data = await res.json();
+
+            document.getElementById('cpuText').textContent = data.cpu_pct + '%';
+            document.getElementById('ramText').textContent = data.mem_pct + '%';
+            document.getElementById('mem').textContent = data.memory;
+            document.getElementById('disk').textContent = data.disk;
+            document.getElementById('pid').textContent = `PID ${data.pid} | ${data.uptime.replace('up ', '')}`;
+
+            cpuHistory.push(data.cpu_pct);
+            cpuHistory.shift();
+            ramHistory.push(data.mem_pct);
+            ramHistory.shift();
+
+            drawGraph('cpuChart', cpuHistory, '#38bdf8', 'rgba(56, 189, 248, 0.18)');
+            drawGraph('ramChart', ramHistory, '#34d399', 'rgba(52, 211, 153, 0.18)');
+            renderNotes(data.notes);
+        } catch (e) {
+            console.error('Ошибка обновления:', e);
+        }
+    }
+
+    async function sendNote() {
+        const input = document.getElementById('noteInput');
+        if (!input.value.trim()) return;
+        const res = await fetch('/api/note', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({text: input.value})
+        });
+        const data = await res.json();
+        input.value = '';
+        renderNotes(data.notes);
+    }
+
+    // Первый запуск и далее каждые 2 секунды
+    updateDashboard();
+    setInterval(updateDashboard, 2000);
+</script>
+</body>
+</html>

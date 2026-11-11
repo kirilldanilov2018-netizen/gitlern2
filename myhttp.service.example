@@ -1,0 +1,20 @@
+[Unit]
+Description=Simple Python HTTP Server
+After=network.target
+
+[Service]
+Type=simple
+User=kirill
+WorkingDirectory=/opt/myhttp
+ExecStart=/usr/bin/python3 /opt/myhttp/server.py
+
+# Рестарт при падении (включая kill -9)
+Restart=always
+RestartSec=3
+
+# Лимиты по памяти через cgroups
+MemoryHigh=100M
+MemoryMax=150M
+
+[Install]
+WantedBy=multi-user.target
